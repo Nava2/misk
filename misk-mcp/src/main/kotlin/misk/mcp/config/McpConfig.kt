@@ -160,11 +160,17 @@ constructor(val subscribe: Boolean = false, val list_changed: Boolean = false) :
  * ```yaml
  * tools:
  *   list_changed: false
+ *   list_unauthorized: false
  * ```
  *
  * @param list_changed Whether the server supports dynamic registration/deregistration of tools. **Defaults to false**
  *   as dynamic registration is not supported in the current implementation. This feature would be more applicable to a
  *   plugin architecture where tools can be added or removed at runtime. When false, the tool list is considered static
  *   after server initialization.
+ * @param list_unauthorized Whether `tools/list` includes tools the caller is not authorized to call. **Defaults to
+ *   false**, which hides them and answers `tools/call` as if they did not exist. Unauthorized calls are always
+ *   rejected. See [misk.mcp.McpToolAuthorizer].
  */
-data class McpToolConfig @JvmOverloads constructor(val list_changed: Boolean = false) : Config
+data class McpToolConfig
+@JvmOverloads
+constructor(val list_changed: Boolean = false, val list_unauthorized: Boolean = false) : Config

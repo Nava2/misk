@@ -149,6 +149,14 @@ public abstract interface class misk/mcp/McpTool$ToolResult {
 	public abstract fun isError ()Z
 }
 
+public abstract interface class misk/mcp/McpToolAuthorizer {
+	public abstract fun isAuthorized (Lmisk/MiskCaller;)Z
+}
+
+public abstract interface class misk/mcp/McpToolAuthorizer$Factory {
+	public abstract fun create (Lmisk/mcp/McpTool;Lkotlin/reflect/KFunction;)Lmisk/mcp/McpToolAuthorizer;
+}
+
 public abstract class misk/mcp/McpToolEmptyInput : misk/mcp/McpTool {
 	public fun <init> ()V
 	public synthetic fun handle (Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -183,9 +191,13 @@ public abstract interface class misk/mcp/MetaAwareTool {
 }
 
 public final class misk/mcp/MiskMcpServer : io/modelcontextprotocol/kotlin/sdk/server/Server {
+	public static final field Companion Lmisk/mcp/MiskMcpServer$Companion;
 	public final fun getConfig ()Lmisk/mcp/config/McpServerConfig;
 	public final fun getName ()Ljava/lang/String;
 	public final fun getVersion ()Ljava/lang/String;
+}
+
+public final class misk/mcp/MiskMcpServer$Companion {
 }
 
 public abstract class misk/mcp/StructuredMcpTool : misk/mcp/McpTool {
@@ -379,12 +391,15 @@ public final class misk/mcp/config/McpServerConfig : misk/config/Config {
 public final class misk/mcp/config/McpToolConfig : misk/config/Config {
 	public fun <init> ()V
 	public fun <init> (Z)V
-	public synthetic fun <init> (ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ZZ)V
+	public synthetic fun <init> (ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Z
-	public final fun copy (Z)Lmisk/mcp/config/McpToolConfig;
-	public static synthetic fun copy$default (Lmisk/mcp/config/McpToolConfig;ZILjava/lang/Object;)Lmisk/mcp/config/McpToolConfig;
+	public final fun component2 ()Z
+	public final fun copy (ZZ)Lmisk/mcp/config/McpToolConfig;
+	public static synthetic fun copy$default (Lmisk/mcp/config/McpToolConfig;ZZILjava/lang/Object;)Lmisk/mcp/config/McpToolConfig;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getList_changed ()Z
+	public final fun getList_unauthorized ()Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

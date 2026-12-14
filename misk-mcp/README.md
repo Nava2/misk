@@ -364,6 +364,7 @@ mcp:
       list_changed: false
     tools:
       list_changed: false
+      list_unauthorized: false  # List tools the caller cannot call (default: false)
     icons:
       - src: "https://example.com/icon.png"
         mime_type: "image/png"
@@ -379,6 +380,8 @@ mcp:
 - **version**: Server version reported to clients (semantic versioning recommended)
 - **resources.subscribe**: Enable resource update notifications (default: false)
 - **list_changed**: Whether dynamic registration is supported (default: false, not currently implemented)
+- **tools.list_unauthorized**: Whether `tools/list` includes tools the caller is not authorized to call (default: false).
+  See [Tool Access Control](#tool-access-control)
 - **icons**: Optional list of icons identifying the server (`src` required; `mime_type`, `sizes`, and `theme` (`"light"` or `"dark"`) optional)
 
 ## WebAction Scoping Best Practices
@@ -679,6 +682,32 @@ These hints help AI clients:
 - Implement retry logic for idempotent tools
 - Understand external dependencies
 
+#### Tool Access Control
+
+The web action hosting the MCP endpoint authorizes every request, so its access annotations apply to every tool. To
+restrict individual tools further, bind an `McpToolAuthorizer.Factory`, much like an `ApplicationInterceptor.Factory`
+for web actions. It is given each tool's `handle` function, typically to read an annotation from it:
+
+```kotlin
+class RequiresAllFactory @Inject constructor() : McpToolAuthorizer.Factory {
+  override fun create(tool: McpTool<*>, handle: KFunction<*>): McpToolAuthorizer? {
+    val required = handle.findAnnotation<RequiresAll>()?.capabilities?.toSet() ?: return null
+    return object : McpToolAuthorizer {
+      override fun isAuthorized(caller: MiskCaller?) = caller?.capabilities?.containsAll(required) == true
+    }
+  }
+}
+
+multibind<McpToolAuthorizer.Factory>().to<RequiresAllFactory>()
+```
+
+- A caller may use a tool only if every authorizer allows them. Tool restrictions only narrow the web action's.
+- Unauthorized tools are omitted from `tools/list`, and `tools/call` answers with the protocol error the MCP spec defines
+  for unknown tools (`-32602`, `Unknown tool: <name>`), before decoding arguments. Set `tools.list_unauthorized: true` to
+  list them; calls then fail with a `Not authorized to call tool <name>` tool error.
+- The caller is captured when the session opens: per StreamableHTTP request, or once per WebSocket connection.
+- Server startup fails if a tool is restricted but no `ActionScoped<MiskCaller?>` is bound.
+
 #### Working with ToolResult
 
 Both tool types use the `ToolResult` sealed interface for type-safe result handling:
@@ -870,7 +899,7 @@ MCP enables powerful capabilities through data access and code execution. Follow
 
 1. **User Consent**: Always require explicit user consent for data access and tool execution
 2. **Input Validation**: Validate all tool inputs and resource requests
-3. **Access Controls**: Use the right `@Authenticated` or access annotations on your MCP web actions to enforce valid access for sensitive tools and resources
+3. **Access Controls**: Use the right `@Authenticated` or access annotations on your MCP web actions to enforce valid access for sensitive tools and resources, and on individual tools (see [Tool Access Control](#tool-access-control))
 4. **Resource Isolation**: Limit resource access to appropriate scopes
 5. **Error Handling**: Avoid exposing sensitive information in error messages
 
