@@ -685,28 +685,25 @@ These hints help AI clients:
 #### Tool Access Control
 
 The web action hosting the MCP endpoint authorizes every request, so its access annotations apply to every tool. To
-restrict individual tools further, bind an `McpToolAuthorizer.Factory`, much like an `ApplicationInterceptor.Factory`
-for web actions. It is given each tool's `handle` function, typically to read an annotation from it:
+restrict a tool further, annotate `handle` like a web action:
 
 ```kotlin
-class RequiresAllFactory @Inject constructor() : McpToolAuthorizer.Factory {
-  override fun create(tool: McpTool<*>, handle: KFunction<*>): McpToolAuthorizer? {
-    val required = handle.findAnnotation<RequiresAll>()?.capabilities?.toSet() ?: return null
-    return object : McpToolAuthorizer {
-      override fun isAuthorized(caller: MiskCaller?) = caller?.capabilities?.containsAll(required) == true
-    }
-  }
+class LockProjectTool @Inject constructor() : McpTool<LockProjectInput>() {
+  @Authenticated(capabilities = ["admin"], services = ["deploy-bot"])
+  override suspend fun handle(input: LockProjectInput): ToolResult = ...
 }
-
-multibind<McpToolAuthorizer.Factory>().to<RequiresAllFactory>()
 ```
 
-- A caller may use a tool only if every authorizer allows them. Tool restrictions only narrow the web action's.
+- Annotations are evaluated by `AccessAnnotationPolicy`, exactly as for web actions. Tool restrictions only narrow the
+  web action's; `@Unauthenticated` on `handle` only means the tool adds none.
+- To enforce other annotations, bind an `McpToolAuthorizer.Factory`, much like an `ApplicationInterceptor.Factory`. A
+  caller may use a tool only if every authorizer allows them.
 - Unauthorized tools are omitted from `tools/list`, and `tools/call` answers with the protocol error the MCP spec defines
   for unknown tools (`-32602`, `Unknown tool: <name>`), before decoding arguments. Set `tools.list_unauthorized: true` to
   list them; calls then fail with a `Not authorized to call tool <name>` tool error.
 - The caller is captured when the session opens: per StreamableHTTP request, or once per WebSocket connection.
-- Server startup fails if a tool is restricted but no `ActionScoped<MiskCaller?>` is bound.
+- Startup fails on misconfiguration, such as access annotations outside `handle`, an override that drops an annotated
+  `handle`'s annotations, or restricted tools without an `ActionScoped<MiskCaller?>` binding.
 
 #### Working with ToolResult
 
