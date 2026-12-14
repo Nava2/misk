@@ -679,6 +679,28 @@ These hints help AI clients:
 - Implement retry logic for idempotent tools
 - Understand external dependencies
 
+#### Tool Access Control
+
+The web action hosting the MCP endpoint authorizes every request, so its access annotations apply to every tool. To
+restrict a tool further, annotate `handle` like a web action, or override `requiredCapabilities` (all are required):
+
+```kotlin
+class LockProjectTool @Inject constructor() : McpTool<LockProjectInput>() {
+  override val requiredCapabilities = setOf("deploy")
+
+  @Authenticated(capabilities = ["admin"], services = ["deploy-bot"])
+  override suspend fun handle(input: LockProjectInput): ToolResult = ...
+}
+```
+
+- Annotations are evaluated by `AccessAnnotationPolicy`, exactly as for web actions. Tool restrictions only narrow the
+  web action's; `@Unauthenticated` on `handle` only means the tool adds none.
+- Unauthorized tools are omitted from `tools/list`, and `tools/call` answers `Tool <name> not found` before decoding
+  arguments, so they cannot be discovered by probing.
+- The caller is captured when the session opens: per StreamableHTTP request, or once per WebSocket connection.
+- Startup fails on misconfiguration, such as access annotations outside `handle`, an override that drops an annotated
+  `handle`'s annotations, or restricted tools without an `ActionScoped<MiskCaller?>` binding.
+
 #### Working with ToolResult
 
 Both tool types use the `ToolResult` sealed interface for type-safe result handling:
@@ -870,7 +892,7 @@ MCP enables powerful capabilities through data access and code execution. Follow
 
 1. **User Consent**: Always require explicit user consent for data access and tool execution
 2. **Input Validation**: Validate all tool inputs and resource requests
-3. **Access Controls**: Use the right `@Authenticated` or access annotations on your MCP web actions to enforce valid access for sensitive tools and resources
+3. **Access Controls**: Use the right `@Authenticated` or access annotations on your MCP web actions to enforce valid access for sensitive tools and resources, and on individual tools (see [Tool Access Control](#tool-access-control))
 4. **Resource Isolation**: Limit resource access to appropriate scopes
 5. **Error Handling**: Avoid exposing sensitive information in error messages
 

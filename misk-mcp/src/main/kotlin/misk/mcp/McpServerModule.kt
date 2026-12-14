@@ -4,11 +4,13 @@ package misk.mcp
 
 import com.google.inject.Provider
 import com.google.inject.TypeLiteral
+import com.google.inject.multibindings.OptionalBinder
 import jakarta.inject.Inject
 import java.util.Optional
 import kotlin.jvm.optionals.getOrNull
 import kotlin.reflect.KClass
 import kotlinx.coroutines.channels.SendChannel
+import misk.MiskCaller
 import misk.annotation.ExperimentalMiskApi
 import misk.inject.BindingQualifier
 import misk.inject.KAbstractModule
@@ -25,6 +27,8 @@ import misk.mcp.internal.McpJsonRpcMessageUnmarshaller
 import misk.mcp.internal.MiskStreamableHttpServerTransport
 import misk.mcp.internal.MiskWebSocketServerTransport
 import misk.scope.ActionScoped
+import misk.security.authz.AccessAnnotationEntry
+import misk.security.authz.ExcludeFromAllowAnyService
 import misk.web.HttpCall
 import misk.web.actions.WebSocket
 import misk.web.marshal.Unmarshaller
@@ -164,6 +168,10 @@ private constructor(
     val toolsProvider = binder().getProvider(setOfType<McpTool<*>>().toKey(qualifier))
 
     val mcpMetricsProvider = binder().getProvider(McpMetrics::class.java)
+    val callerProvider = binder().getProvider(keyOf<Optional<ActionScoped<MiskCaller?>>>())
+    val accessAnnotationEntriesProvider = binder().getProvider(setOfType<AccessAnnotationEntry>().toKey())
+    val excludeFromAllowAnyServiceProvider =
+      binder().getProvider(setOfType<String>().toKey(ExcludeFromAllowAnyService::class))
 
     // Bind the factories for the transports
     val streamableHttpServerTransportFactoryKey = keyOf<MiskStreamableHttpServerTransport.Factory>(qualifier)
@@ -213,6 +221,9 @@ private constructor(
         prompts = promptsProvider.get().toSet(),
         instructionsProvider = instructionsProvider,
         mcpMetrics = mcpMetricsProvider.get(),
+        caller = callerProvider.get().getOrNull(),
+        accessAnnotationEntries = accessAnnotationEntriesProvider.get(),
+        excludeFromAllowAnyService = excludeFromAllowAnyServiceProvider.get(),
       )
     }
     val mcpServerProvider = getProvider(serverKey)
@@ -322,6 +333,11 @@ private constructor(
     override fun configure() {
       // Install the Unmarshaller for MCP JSON RPC messages. This uses the kotlin-sdk provided deserializer
       multibind<Unmarshaller.Factory>().to<McpJsonRpcMessageUnmarshaller.Factory>()
+
+      // Per-tool access control uses these when present, and works without them for servers with no restricted tools.
+      newMultibinder<AccessAnnotationEntry>()
+      newMultibinder<String, ExcludeFromAllowAnyService>()
+      OptionalBinder.newOptionalBinder(binder(), keyOf<ActionScoped<MiskCaller?>>())
     }
   }
 }

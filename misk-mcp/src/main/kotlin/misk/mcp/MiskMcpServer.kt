@@ -7,11 +7,20 @@ import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.ListToolsRequest
+import io.modelcontextprotocol.kotlin.sdk.types.ListToolsResult
+import io.modelcontextprotocol.kotlin.sdk.types.Method
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.Tool
 import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.TimeSource
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
+import misk.MiskCaller
 import misk.annotation.ExperimentalMiskApi
 import misk.mcp.config.McpServerConfig
 import misk.mcp.config.asIcon
@@ -19,7 +28,11 @@ import misk.mcp.config.asPrompts
 import misk.mcp.config.asResources
 import misk.mcp.config.asTools
 import misk.mcp.internal.McpClientConnection
+import misk.mcp.internal.McpSessionCaller
+import misk.mcp.internal.McpToolAccessPolicy
 import misk.mcp.internal.build
+import misk.scope.ActionScoped
+import misk.security.authz.AccessAnnotationEntry
 
 /**
  * Misk implementation of a Model Context Protocol (MCP) server.
@@ -39,6 +52,7 @@ import misk.mcp.internal.build
  * - **Session Management**: Manages multiple concurrent client sessions through SSE connections
  * - **Metrics Integration**: Automatically wires up all registered tools to [McpMetrics] for monitoring tool execution
  *   latency and outcomes
+ * - **Per-Tool Access Control**: See [McpTool.requiredCapabilities]
  *
  * ## Client-to-Server Events
  *
@@ -90,6 +104,9 @@ import misk.mcp.internal.build
  * @param resourceTemplates Set of resource template implementations to register with the server
  * @param prompts Set of prompt implementations to register with the server
  * @param instructionsProvider Optional provider for server instructions text
+ * @param caller The caller of the request that opens each session; required if any tool is restricted
+ * @param accessAnnotationEntries Registered access annotations that may restrict tools, as for web actions
+ * @param excludeFromAllowAnyService Services excluded from `allowAnyService`, as for web actions
  * @see misk.mcp.action.McpStreamManager For managing SSE streams and server lifecycle
  * @see McpTool For implementing executable tools
  * @see McpResource For implementing accessible resources
@@ -108,6 +125,9 @@ internal constructor(
   prompts: Set<McpPrompt>,
   instructionsProvider: Provider<String>? = null,
   private val mcpMetrics: McpMetrics,
+  private val caller: ActionScoped<MiskCaller?>? = null,
+  accessAnnotationEntries: Collection<AccessAnnotationEntry> = emptyList(),
+  excludeFromAllowAnyService: Set<String> = emptySet(),
 ) :
   Server(
     Implementation(
@@ -130,7 +150,20 @@ internal constructor(
     instructionsProvider = instructionsProvider?.let { { it.get() } },
   ) {
 
+  private val toolAccessPolicies: Map<String, McpToolAccessPolicy> =
+    tools.associate { tool ->
+      tool.name to McpToolAccessPolicy.forTool(tool, accessAnnotationEntries, excludeFromAllowAnyService)
+    }
+
+  private val hasRestrictedTools: Boolean = toolAccessPolicies.values.any { it.isRestricted }
+
   init {
+    check(!hasRestrictedTools || caller != null) {
+      "MCP server '$name' has tools restricted by access annotations or requiredCapabilities, but no " +
+        "ActionScoped<MiskCaller?> is bound. Install the modules that authenticate callers, such as " +
+        "AccessControlModule and a MiskCallerAuthenticator."
+    }
+
     prompts.forEach { prompt ->
       addPrompt(
         name = prompt.name,
@@ -182,13 +215,51 @@ internal constructor(
               }
             tool.meta?.let { meta = it }
           },
-        handler = metricReportingHandler(tool.name, tool::handler),
+        handler = metricReportingHandler(tool.name, toolAccessPolicies.getValue(tool.name), tool::handler),
       )
     }
+
+    if (hasRestrictedTools) {
+      // The SDK cannot filter tools/list, so replace its handler as each session connects. Marking a session only after
+      // replacing it means a concurrent connect cannot skip a session that still has the SDK's handler.
+      val filteredSessionIds = ConcurrentHashMap.newKeySet<String>()
+      onConnect {
+        for (session in sessions.values) {
+          if (session.sessionId !in filteredSessionIds) {
+            session.setRequestHandler<ListToolsRequest>(Method.Defined.ToolsList) { _, _ ->
+              val caller = currentCaller()
+              ListToolsResult(
+                tools =
+                  this.tools.values
+                    .map { it.tool }
+                    .filter { toolAccessPolicies[it.name]?.isAuthorized(caller) ?: true },
+                nextCursor = null,
+              )
+            }
+            if (filteredSessionIds.add(session.sessionId)) {
+              session.onClose { filteredSessionIds.remove(session.sessionId) }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Resolves the caller for a new session. Call this while the HTTP request or WebSocket upgrade that opens the session
+   * is in action scope, and add the result to the coroutine context that handles the session's messages.
+   */
+  internal fun sessionCallerContext(): CoroutineContext =
+    if (hasRestrictedTools) McpSessionCaller(caller?.getIfInScope()) else EmptyCoroutineContext
+
+  private suspend fun currentCaller(): MiskCaller? {
+    val sessionCaller = currentCoroutineContext()[McpSessionCaller] ?: return caller?.getIfInScope()
+    return sessionCaller.caller
   }
 
   private fun metricReportingHandler(
     toolName: String,
+    accessPolicy: McpToolAccessPolicy,
     handler: suspend (CallToolRequest) -> CallToolResult,
   ): suspend ClientConnection.(CallToolRequest) -> CallToolResult {
     return { request ->
@@ -196,8 +267,16 @@ internal constructor(
       var outcome = McpMetrics.ToolCallOutcome.Success
 
       try {
-        withContext(McpClientConnection(this)) { handler(request) }.also { result ->
-          outcome = if (result.isError == true) McpMetrics.ToolCallOutcome.Error else McpMetrics.ToolCallOutcome.Success
+        if (accessPolicy.isRestricted && !accessPolicy.checkCallAuthorized(currentCaller())) {
+          outcome = McpMetrics.ToolCallOutcome.Unauthorized
+          // Matches the SDK's response for an unregistered tool, so hidden tools cannot be discovered by probing.
+          CallToolResult(content = listOf(TextContent("Tool ${request.name} not found")), isError = true)
+        } else {
+          withContext(McpClientConnection(this)) { handler(request) }
+            .also { result ->
+              outcome =
+                if (result.isError == true) McpMetrics.ToolCallOutcome.Error else McpMetrics.ToolCallOutcome.Success
+            }
         }
       } catch (ex: Exception) {
         outcome = McpMetrics.ToolCallOutcome.Exception

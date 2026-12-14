@@ -196,6 +196,12 @@ abstract class McpTool<I : Any> {
   /** Tool metadata that will be included in the tool definition. */
   open val meta: JsonObject? = null
 
+  /**
+   * Capabilities the caller must all hold to list and call this tool. Access annotations on [handle], such as
+   * [misk.security.authz.Authenticated], can restrict it too, with web action semantics; both must then be satisfied.
+   */
+  open val requiredCapabilities: Set<String> = emptySet()
+
   internal val inputSchema: ToolSchema by lazy {
     val schema = inputType.generateJsonSchema()
     ToolSchema(

@@ -127,6 +127,7 @@ public abstract class misk/mcp/McpTool {
 	public abstract fun getName ()Ljava/lang/String;
 	public fun getOpenWorldHint ()Z
 	public fun getReadOnlyHint ()Z
+	public fun getRequiredCapabilities ()Ljava/util/Set;
 	public fun getTitle ()Ljava/lang/String;
 	public abstract fun handle (Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected fun toCallToolResult (Lmisk/mcp/McpTool$ToolResult;)Lio/modelcontextprotocol/kotlin/sdk/types/CallToolResult;
