@@ -7,9 +7,10 @@ import misk.annotation.ExperimentalMiskApi
 /**
  * Decides which callers may call an MCP tool, as an [misk.ApplicationInterceptor] does for a web action.
  *
- * Bind factories with `multibind<McpToolAuthorizer.Factory>()`, typically to enforce annotations on [McpTool.handle]. A
- * caller may use a tool only if every authorizer created for it allows them. The web action hosting the MCP endpoint
- * still authorizes every request first.
+ * misk-mcp installs a factory that applies Misk access annotations on [McpTool.handle], such as
+ * [misk.security.authz.Authenticated], with the same rules as web actions. Bind more factories with
+ * `multibind<McpToolAuthorizer.Factory>()` to enforce other annotations. A caller may use a tool only if every
+ * authorizer created for it allows them. The web action hosting the MCP endpoint still authorizes every request first.
  *
  * `tools/list` still lists every tool. Calling a tool the caller is not authorized for fails with a tool error.
  */

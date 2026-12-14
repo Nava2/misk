@@ -683,32 +683,28 @@ These hints help AI clients:
 #### Tool Access Control
 
 The web action hosting the MCP endpoint authorizes every request, so its access annotations apply to every tool. To
-restrict individual tools further, bind an `McpToolAuthorizer.Factory`, much like an `ApplicationInterceptor.Factory`
-for web actions. It is given each tool's `handle` function, typically to read an annotation from it:
+restrict a tool further, annotate `handle` like a web action:
 
 ```kotlin
-class RequiresAllFactory @Inject constructor() : McpToolAuthorizer.Factory {
-  override fun create(tool: McpTool<*>, handle: KFunction<*>): McpToolAuthorizer? {
-    val required = handle.findAnnotation<RequiresAll>()?.capabilities?.toSet() ?: return null
-    return object : McpToolAuthorizer {
-      override fun authorize(caller: MiskCaller?) =
-        if (caller?.capabilities?.containsAll(required) == true) Decision.ALLOW else Decision.DENY
-    }
-  }
+class LockProjectTool @Inject constructor() : McpTool<LockProjectInput>() {
+  @Authenticated(capabilities = ["admin"], services = ["deploy-bot"])
+  override suspend fun handle(input: LockProjectInput): ToolResult = ...
 }
-
-multibind<McpToolAuthorizer.Factory>().to<RequiresAllFactory>()
 ```
 
-- A caller may use a tool only if every authorizer allows them. Tool restrictions only narrow the web action's.
+- Annotations are evaluated by `AccessAnnotationPolicy`, exactly as for web actions. Tool restrictions only narrow the
+  web action's; `@Unauthenticated` on `handle` only means the tool adds none.
+- To enforce other annotations, bind an `McpToolAuthorizer.Factory`, much like an `ApplicationInterceptor.Factory`. A
+  caller may use a tool only if every authorizer allows them.
 - `tools/list` lists every tool. Calling one the caller is not authorized for fails, before its arguments are decoded,
   with a `Not authorized to call tool <name>` tool error, and records the `Unauthorized` outcome on
   `mcp_tool_handler_latency`.
 - The caller is captured when the session opens: per StreamableHTTP request, or once per WebSocket connection. A
   WebSocket connection keeps the caller's capabilities from when it opened, so revoking a capability takes effect only
   when the client reconnects. Prefer StreamableHTTP if revocations must apply immediately.
-- Authorizers are created once, with the first server, so a factory that throws fails every request to that server.
-  Tool names must be unique.
+- Misconfiguration, such as access annotations outside `handle`, an override that drops an annotated `handle`'s
+  annotations, or duplicate tool names, fails every request to the server. Authorizers are created once, with the first
+  server.
 - Tools added at runtime with `MiskMcpServer.addTool` have no authorizers.
 
 #### Working with ToolResult

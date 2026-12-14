@@ -22,11 +22,14 @@ import misk.inject.toKey
 import misk.inject.typeLiteral
 import misk.mcp.action.McpStreamManager
 import misk.mcp.config.McpConfig
+import misk.mcp.internal.AccessAnnotationMcpToolAuthorizer
 import misk.mcp.internal.McpJsonRpcMessageUnmarshaller
 import misk.mcp.internal.McpToolAuthorizers
 import misk.mcp.internal.MiskStreamableHttpServerTransport
 import misk.mcp.internal.MiskWebSocketServerTransport
 import misk.scope.ActionScoped
+import misk.security.authz.AccessAnnotationEntry
+import misk.security.authz.ExcludeFromAllowAnyService
 import misk.web.HttpCall
 import misk.web.actions.WebSocket
 import misk.web.marshal.Unmarshaller
@@ -334,7 +337,10 @@ private constructor(
       // Install the Unmarshaller for MCP JSON RPC messages. This uses the kotlin-sdk provided deserializer
       multibind<Unmarshaller.Factory>().to<McpJsonRpcMessageUnmarshaller.Factory>()
 
-      newMultibinder<McpToolAuthorizer.Factory>()
+      // Tools are restricted by their access annotations by default, even without AccessControlModule.
+      multibind<McpToolAuthorizer.Factory>().to<AccessAnnotationMcpToolAuthorizer.Factory>()
+      newMultibinder<AccessAnnotationEntry>()
+      newMultibinder<String, ExcludeFromAllowAnyService>()
     }
   }
 }

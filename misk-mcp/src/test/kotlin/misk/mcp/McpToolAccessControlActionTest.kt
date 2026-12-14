@@ -30,6 +30,7 @@ import misk.scope.ActionScoped
 import misk.security.authz.AccessControlModule
 import misk.security.authz.Authenticated
 import misk.security.authz.MiskCallerAuthenticator
+import misk.security.authz.Unauthenticated
 import misk.testing.MiskTest
 import misk.testing.MiskTestModule
 import misk.web.HttpCall
@@ -53,8 +54,8 @@ internal class McpToolAccessControlActionTest {
         )
         install(AccessControlModule())
         multibind<MiskCallerAuthenticator>().to<HeaderCapabilitiesAuthenticator>()
-        multibind<McpToolAuthorizer.Factory>().toInstance(McpToolAuthorizerTest.RequiresAllFactory)
         install(McpToolModule.create<PublicTool>())
+        install(McpToolModule.create<UnauthenticatedTool>())
         install(McpToolModule.create<AdminTool>())
         install(WebActionModule.create<AccessControlMcpAction>())
         install(WebServerTestingModule())
@@ -77,12 +78,13 @@ internal class McpToolAccessControlActionTest {
   }
 
   private suspend fun assertAccessControl(connect: suspend (capabilities: List<String>) -> Client) {
-    // The route's access annotations apply to every tool, including unrestricted ones.
+    // The route's access annotations apply to every tool, including unrestricted and @Unauthenticated ones.
     assertFails { connect(emptyList()).close() }
     assertFails { connect(listOf(ADMIN_CAPABILITY)).close() }
 
     withClient(connect(listOf(MCP_CAPABILITY))) { client ->
-      assertEquals(setOf(PUBLIC_TOOL, ADMIN_TOOL), client.toolNames())
+      assertEquals(setOf(PUBLIC_TOOL, UNAUTHENTICATED_TOOL, ADMIN_TOOL), client.toolNames())
+      assertEquals("unauthenticated-ok", client.callText(UNAUTHENTICATED_TOOL))
       assertEquals("Not authorized to call tool $ADMIN_TOOL", client.callText(ADMIN_TOOL, mapOf("target" to "prod")))
       assertEquals("public-ok", client.callText(PUBLIC_TOOL))
     }
@@ -147,11 +149,18 @@ internal class McpToolAccessControlActionTest {
     override suspend fun handle(): ToolResult = ToolResult(TextContent("public-ok"))
   }
 
+  class UnauthenticatedTool @Inject constructor() : McpToolEmptyInput() {
+    override val name = UNAUTHENTICATED_TOOL
+    override val description = "@Unauthenticated does not lift the route's restrictions"
+
+    @Unauthenticated override suspend fun handle(): ToolResult = ToolResult(TextContent("unauthenticated-ok"))
+  }
+
   class AdminTool @Inject constructor() : McpTool<AdminInput>() {
     override val name = ADMIN_TOOL
     override val description = "Requires the admin capability"
 
-    @McpToolAuthorizerTest.RequiresAll(ADMIN_CAPABILITY)
+    @Authenticated(capabilities = [ADMIN_CAPABILITY])
     override suspend fun handle(input: AdminInput): ToolResult = ToolResult(TextContent("locked:${input.target}"))
   }
 
@@ -162,5 +171,6 @@ internal class McpToolAccessControlActionTest {
     const val ADMIN_CAPABILITY = "admin"
     const val PUBLIC_TOOL = "public_tool"
     const val ADMIN_TOOL = "admin_tool"
+    const val UNAUTHENTICATED_TOOL = "unauthenticated_tool"
   }
 }
