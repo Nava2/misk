@@ -364,6 +364,7 @@ mcp:
       list_changed: false
     tools:
       list_changed: false
+      list_unauthorized: false  # List tools the caller cannot call (default: false)
     icons:
       - src: "https://example.com/icon.png"
         mime_type: "image/png"
@@ -379,6 +380,8 @@ mcp:
 - **version**: Server version reported to clients (semantic versioning recommended)
 - **resources.subscribe**: Enable resource update notifications (default: false)
 - **list_changed**: Whether dynamic registration is supported (default: false, not currently implemented)
+- **tools.list_unauthorized**: Whether `tools/list` includes tools the caller is not authorized to call (default: false).
+  See [Tool Access Control](#tool-access-control)
 - **icons**: Optional list of icons identifying the server (`src` required; `mime_type`, `sizes`, and `theme` (`"light"` or `"dark"`) optional)
 
 ## WebAction Scoping Best Practices
@@ -696,7 +699,7 @@ class LockProjectTool @Inject constructor() : McpTool<LockProjectInput>() {
 - Annotations are evaluated by `AccessAnnotationPolicy`, exactly as for web actions. Tool restrictions only narrow the
   web action's; `@Unauthenticated` on `handle` only means the tool adds none.
 - Unauthorized tools are omitted from `tools/list`, and `tools/call` answers `Tool <name> not found` before decoding
-  arguments, so they cannot be discovered by probing.
+  arguments. Set `tools.list_unauthorized: true` to list them; calls then fail with `Not authorized to call tool <name>`.
 - The caller is captured when the session opens: per StreamableHTTP request, or once per WebSocket connection.
 - Startup fails on misconfiguration, such as access annotations outside `handle`, an override that drops an annotated
   `handle`'s annotations, or restricted tools without an `ActionScoped<MiskCaller?>` binding.

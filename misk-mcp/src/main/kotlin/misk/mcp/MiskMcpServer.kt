@@ -219,7 +219,7 @@ internal constructor(
       )
     }
 
-    if (hasRestrictedTools) {
+    if (hasRestrictedTools && !config.tools.list_unauthorized) {
       // The SDK cannot filter tools/list, so replace its handler as each session connects. Marking a session only after
       // replacing it means a concurrent connect cannot skip a session that still has the SDK's handler.
       val filteredSessionIds = ConcurrentHashMap.newKeySet<String>()
@@ -269,8 +269,7 @@ internal constructor(
       try {
         if (accessPolicy.isRestricted && !accessPolicy.checkCallAuthorized(currentCaller())) {
           outcome = McpMetrics.ToolCallOutcome.Unauthorized
-          // Matches the SDK's response for an unregistered tool, so hidden tools cannot be discovered by probing.
-          CallToolResult(content = listOf(TextContent("Tool ${request.name} not found")), isError = true)
+          unauthorizedResult(request.name)
         } else {
           withContext(McpClientConnection(this)) { handler(request) }
             .also { result ->
@@ -286,5 +285,12 @@ internal constructor(
         mcpMetrics.mcpToolHandlerLatency(duration, name, version, toolName, outcome)
       }
     }
+  }
+
+  private fun unauthorizedResult(toolName: String): CallToolResult {
+    // Hidden tools get the SDK's response for an unregistered tool, so they cannot be discovered by probing.
+    val message =
+      if (config.tools.list_unauthorized) "Not authorized to call tool $toolName" else "Tool $toolName not found"
+    return CallToolResult(content = listOf(TextContent(message)), isError = true)
   }
 }

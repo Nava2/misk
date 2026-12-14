@@ -20,6 +20,7 @@ import kotlinx.serialization.Serializable
 import misk.MiskCaller
 import misk.annotation.ExperimentalMiskApi
 import misk.mcp.config.McpServerConfig
+import misk.mcp.config.McpToolConfig
 import misk.metrics.summaryCount
 import misk.metrics.v2.Metrics
 import misk.scope.ActionScoped
@@ -110,6 +111,18 @@ class McpToolAccessControlTest {
   }
 
   @Test
+  fun `list_unauthorized lists every tool but still rejects calls`() = runTest {
+    val config = McpServerConfig(version = "1.0.0", tools = McpToolConfig(list_unauthorized = true))
+    val server = server(AllCapabilitiesTool(), caller = user(OPERATOR), config = config)
+
+    assertEquals(listOf("all"), server.listToolNames())
+    assertEquals(
+      "Not authorized to call tool all",
+      (server.callTool("all", """{"target": "x"}""").content.single() as TextContent).text,
+    )
+  }
+
+  @Test
   fun `the most-derived handle decides`() = runTest {
     assertEquals(emptyList(), server(InheritedAdminTool(), caller = user(AUDIT)).listToolNames())
     assertEquals("ok", server(UnauthenticatedOverrideTool(), caller = null).callText("admin"))
@@ -171,18 +184,23 @@ class McpToolAccessControlTest {
     }
   }
 
-  private fun server(vararg tools: McpTool<*>, caller: MiskCaller?, registry: CollectorRegistry = CollectorRegistry()) =
-    server(*tools, caller = ActionScoped.of(caller), registry = registry)
+  private fun server(
+    vararg tools: McpTool<*>,
+    caller: MiskCaller?,
+    registry: CollectorRegistry = CollectorRegistry(),
+    config: McpServerConfig = McpServerConfig(version = "1.0.0"),
+  ) = server(*tools, caller = ActionScoped.of(caller), registry = registry, config = config)
 
   private fun server(
     vararg tools: McpTool<*>,
     caller: ActionScoped<MiskCaller?>,
     registry: CollectorRegistry = CollectorRegistry(),
+    config: McpServerConfig = McpServerConfig(version = "1.0.0"),
   ) =
     MiskMcpServer(
       name = SERVER_NAME,
       version = "1.0.0",
-      config = McpServerConfig(version = "1.0.0"),
+      config = config,
       tools = tools.toCollection(LinkedHashSet()),
       resources = emptySet(),
       resourceTemplates = emptySet(),
