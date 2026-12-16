@@ -3,11 +3,13 @@ package misk
 import com.beust.jcommander.JCommander
 import com.beust.jcommander.ParameterException
 import com.google.common.annotations.VisibleForTesting
+import com.google.common.util.concurrent.MoreExecutors.directExecutor
 import com.google.common.util.concurrent.ServiceManager
 import com.google.inject.Guice
 import com.google.inject.Injector
 import com.google.inject.Key
 import com.google.inject.Module
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.concurrent.thread
@@ -110,6 +112,7 @@ private constructor(private val injectorGenerator: () -> Injector, commands: Lis
     log.info { "creating application injector" }
     injector = injectorGenerator()
     val serviceManager = injector.getInstance<ServiceManager>()
+    val serviceListenerBarrier = ServiceListenerBarrier().also { serviceManager.addListener(it, directExecutor()) }
     // Resolved before anything starts, so a listener that can't be loaded fails start() with nothing running.
     val applicationListeners =
       injector.getExistingBinding(setOfType(MiskApplicationListener::class).toKey())?.provider?.get().orEmpty()
@@ -150,9 +153,11 @@ private constructor(private val injectorGenerator: () -> Injector, commands: Lis
       }
       .also { log.info { "all services started successfully in ${it.milliseconds}" } }
 
+    serviceListenerBarrier.awaitHealthy()
     applicationListeners.notifyEach("applicationStarted") { it.applicationStarted() }
 
-    shutdownHook = shutdownThread(serviceManager, jettyEnabled, jettyHealthService, applicationListeners)
+    shutdownHook =
+      shutdownThread(serviceManager, serviceListenerBarrier, jettyEnabled, jettyHealthService, applicationListeners)
     val shutdown: RunningMiskApplication =
       object : RunningMiskApplication {
         override fun stop() {
@@ -187,6 +192,7 @@ private constructor(private val injectorGenerator: () -> Injector, commands: Lis
   /** Stops the services, then Jetty and the health server, then notifies [applicationListeners]. */
   private fun shutdownThread(
     serviceManager: ServiceManager,
+    serviceListenerBarrier: ServiceListenerBarrier,
     jettyEnabled: Boolean,
     jettyHealthService: JettyHealthService?,
     applicationListeners: Set<MiskApplicationListener>,
@@ -197,6 +203,7 @@ private constructor(private val injectorGenerator: () -> Injector, commands: Lis
             log.info { "received a shutdown hook! performing an orderly shutdown" }
             serviceManager.stopAsync()
             serviceManager.awaitStopped()
+            serviceListenerBarrier.awaitStopped()
 
             if (jettyEnabled) {
               // Synchronously stops Jetty Service if it is still running, otherwise no-ops.
@@ -232,6 +239,30 @@ private constructor(private val injectorGenerator: () -> Injector, commands: Lis
     }
   }
 
+  /**
+   * Added to the [ServiceManager] after the bound [ServiceManager.Listener]s. Guava wakes `awaitHealthy()` and
+   * `awaitStopped()` before it calls listeners, which it then calls in the order they were added, so waiting for this
+   * one lets the bound listeners hear the services start and stop before [MiskApplicationListener]s do.
+   */
+  private class ServiceListenerBarrier : ServiceManager.Listener() {
+    private val healthy = CountDownLatch(1)
+    private val stopped = CountDownLatch(1)
+
+    override fun healthy() = healthy.countDown()
+
+    override fun stopped() = stopped.countDown()
+
+    fun awaitHealthy() = await(healthy, "healthy")
+
+    fun awaitStopped() = await(stopped, "stopped")
+
+    private fun await(latch: CountDownLatch, event: String) {
+      if (!latch.await(LISTENER_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+        log.warn { "ServiceManager listeners weren't told the services are $event within ${LISTENER_TIMEOUT_SECONDS}s" }
+      }
+    }
+  }
+
   private fun startServiceAndAwaitTermination() {
     val app = start()
     Runtime.getRuntime().addShutdownHook(shutdownHook)
@@ -240,6 +271,8 @@ private constructor(private val injectorGenerator: () -> Injector, commands: Lis
 
   private companion object {
     val log = getLogger<MiskApplication>()
+
+    const val LISTENER_TIMEOUT_SECONDS = 10L
   }
 
   internal class CliException(message: String) : RuntimeException(message)
